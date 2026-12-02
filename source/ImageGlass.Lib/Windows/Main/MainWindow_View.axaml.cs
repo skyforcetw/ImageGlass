@@ -1350,15 +1350,18 @@ public partial class MainWindowView : PhControl
             _ => "Magick",
         };
 
+        var lang = Core.Lang;
+        var modeTag = $"{modeSummary}{(diskOn ? "+NVMe" : "")}{(gpuOn ? "+SkSL" : "")}";
+
         var root = new PhMenuItem
         {
-            Header = $"⚡ HEIF 加速比較 ({modeSummary}{(diskOn ? "+NVMe" : "")}{(gpuOn ? "+SkSL" : "")})",
+            Header = $"⚡ {string.Format(lang[LangId.Menu_HeifAccel], modeTag)}",
         };
 
         // Preset: Full Turbo (1 + 2 + 3)
         var mnuFullTurbo = new PhMenuItem
         {
-            Header = "🚀 一鍵全開 (FFmpeg + NVMe 快取 + SkSL Shader)",
+            Header = $"🚀 {lang[LangId.Menu_HeifAccel_FullTurbo]}",
         };
         mnuFullTurbo.Click += (_, _) =>
         {
@@ -1372,7 +1375,7 @@ public partial class MainWindowView : PhControl
         // Preset: Pure Baseline (Magick, no disk cache)
         var mnuBaseline = new PhMenuItem
         {
-            Header = "🐢 一鍵原版對照 (Magick.NET 無快取)",
+            Header = $"🐢 {lang[LangId.Menu_HeifAccel_Baseline]}",
         };
         mnuBaseline.Click += (_, _) =>
         {
@@ -1386,7 +1389,7 @@ public partial class MainWindowView : PhControl
         // 1. Decoder Backend Radios
         var mnuFfmpeg = new PhMenuItem
         {
-            Header = "1. 解碼後端：FFmpeg AVX2 (多執行緒)",
+            Header = lang[LangId.Menu_HeifAccel_BackendFFmpeg],
             ToggleType = MenuItemToggleType.Radio,
             IsChecked = backend == Common.Photoing.HeifDecoderBackend.FFmpeg,
         };
@@ -1399,7 +1402,7 @@ public partial class MainWindowView : PhControl
 
         var mnuDe265 = new PhMenuItem
         {
-            Header = "1. 解碼後端：libde265 (標準軟解)",
+            Header = lang[LangId.Menu_HeifAccel_BackendLibDe265],
             ToggleType = MenuItemToggleType.Radio,
             IsChecked = backend == Common.Photoing.HeifDecoderBackend.LibDe265,
         };
@@ -1412,7 +1415,7 @@ public partial class MainWindowView : PhControl
 
         var mnuMagick = new PhMenuItem
         {
-            Header = "1. 解碼後端：Magick.NET (原版 Fallback)",
+            Header = lang[LangId.Menu_HeifAccel_BackendMagick],
             ToggleType = MenuItemToggleType.Radio,
             IsChecked = backend == Common.Photoing.HeifDecoderBackend.MagickFallback,
         };
@@ -1427,7 +1430,7 @@ public partial class MainWindowView : PhControl
         // 2. NVMe Disk Cache CheckBox
         var mnuDisk = new PhMenuItem
         {
-            Header = "2. 啟用 NVMe 本機預覽磁碟快取",
+            Header = lang[LangId.Menu_HeifAccel_EnableDiskCache],
             ToggleType = MenuItemToggleType.CheckBox,
             IsChecked = diskOn,
         };
@@ -1441,7 +1444,7 @@ public partial class MainWindowView : PhControl
         // 3. SkSL GPU YUV Shader CheckBox
         var mnuGpu = new PhMenuItem
         {
-            Header = "3. 啟用 SkSL GPU YUV 色彩轉換 Shader",
+            Header = lang[LangId.Menu_HeifAccel_EnableGpuYuvShader],
             ToggleType = MenuItemToggleType.CheckBox,
             IsChecked = gpuOn,
         };
@@ -1456,7 +1459,7 @@ public partial class MainWindowView : PhControl
         var showMs = Common.Photoing.HeifAccelOptions.ShowTitleBarTelemetry;
         var mnuTelemetry = new PhMenuItem
         {
-            Header = "顯示標題列即時耗時 (ms)",
+            Header = lang[LangId.Menu_HeifAccel_ShowTelemetry],
             ToggleType = MenuItemToggleType.CheckBox,
             IsChecked = showMs,
         };
@@ -1471,7 +1474,7 @@ public partial class MainWindowView : PhControl
         // Clear NVMe Disk Cache
         var mnuClearDisk = new PhMenuItem
         {
-            Header = $"🗑️ 清除 NVMe 預覽磁碟快取 ({cacheMb:F1} MB) 並重載",
+            Header = $"🗑️ {string.Format(lang[LangId.Menu_HeifAccel_ClearDiskCache], $"{cacheMb:F1}")}",
         };
         mnuClearDisk.Click += (_, _) =>
         {
@@ -1488,7 +1491,7 @@ public partial class MainWindowView : PhControl
         {
             var mnuReadExif = new PhMenuItem
             {
-                Header = "📷 讀取目前圖片 EXIF 資訊",
+                Header = $"📷 {lang[LangId.Menu_HeifAccel_ReadExif]}",
             };
             mnuReadExif.Click += async (_, _) =>
             {
@@ -1496,7 +1499,7 @@ public partial class MainWindowView : PhControl
                 var (profile, reason) = await Task.Run(() => Common.Photoing.HeifCodec.ReadExifProfileOnDemand(path));
                 if (profile is null)
                 {
-                    _ = PART_Message.ShowAsync($"EXIF 讀取失敗：{reason}", durationMs: 4000);
+                    _ = PART_Message.ShowAsync(string.Format(Core.Lang[LangId.Menu_HeifAccel_ExifReadFailed], reason), durationMs: 4000);
                     return;
                 }
 
@@ -1567,7 +1570,7 @@ public partial class MainWindowView : PhControl
 
                 var win = new Window
                 {
-                    Title = $"EXIF 完整資訊 - {Path.GetFileName(path)} ({profile.Values.Count} 項)",
+                    Title = string.Format(Core.Lang[LangId.Menu_HeifAccel_ExifWindowTitle], Path.GetFileName(path), profile.Values.Count),
                     Width = 680,
                     Height = 760,
                     WindowStartupLocation = WindowStartupLocation.CenterOwner,

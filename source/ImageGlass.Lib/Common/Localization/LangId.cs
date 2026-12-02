@@ -998,5 +998,25 @@ public enum LangId
     #endregion // Quick setup
 
 
+    #region HEIF Acceleration
+    Menu_HeifAccel,
+    Menu_HeifAccel_FullTurbo,
+    Menu_HeifAccel_Baseline,
+    Menu_HeifAccel_BackendFFmpeg,
+    Menu_HeifAccel_BackendLibDe265,
+    Menu_HeifAccel_BackendMagick,
+    Menu_HeifAccel_EnableDiskCache,
+    Menu_HeifAccel_EnableGpuYuvShader,
+    Menu_HeifAccel_ShowTelemetry,
+    Menu_HeifAccel_ClearDiskCache,
+    Menu_HeifAccel_ReadExif,
+    Menu_HeifAccel_ExifReadFailed,
+    Menu_HeifAccel_ExifWindowTitle,
+    Menu_HeifAccel_ExifFileNotFound,
+    Menu_HeifAccel_ExifNoData,
+    Menu_HeifAccel_ExifException,
+    #endregion // HEIF Acceleration
+
+
 }
 

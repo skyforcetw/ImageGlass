@@ -589,6 +589,22 @@
     "QuickSetup_SettingProfileDescription": "之后需要更改时，直接打开应用设置即可。",
     "QuickSetup_RegisterImageFormats": "是否将 ImageGlass 支持的图像格式注册到 Windows 中？ 您稍后可以在“设置 > 文件类型关联”中取消注册。",
     "QuickSetup_ConfirmCloseProcess": "是否应用这些设置？",
-    "QuickSetup_ConfirmCloseProcess_Description": "保存设置前，将关闭所有正在运行的 ImageGlass 进程。"
+    "QuickSetup_ConfirmCloseProcess_Description": "保存设置前，将关闭所有正在运行的 ImageGlass 进程。",
+    "Menu_HeifAccel": "HEIF 加速比较 ({0})",
+    "Menu_HeifAccel_FullTurbo": "一键全开 (FFmpeg + NVMe 缓存 + SkSL Shader)",
+    "Menu_HeifAccel_Baseline": "一键原版对照 (Magick.NET 无缓存)",
+    "Menu_HeifAccel_BackendFFmpeg": "1. 解码后端：FFmpeg AVX2 (多线程)",
+    "Menu_HeifAccel_BackendLibDe265": "1. 解码后端：libde265 (标准软解)",
+    "Menu_HeifAccel_BackendMagick": "1. 解码后端：Magick.NET (原版 Fallback)",
+    "Menu_HeifAccel_EnableDiskCache": "2. 启用 NVMe 本地预览磁盘缓存",
+    "Menu_HeifAccel_EnableGpuYuvShader": "3. 启用 SkSL GPU YUV 色彩转换 Shader",
+    "Menu_HeifAccel_ShowTelemetry": "显示标题栏实时耗时 (ms)",
+    "Menu_HeifAccel_ClearDiskCache": "清除 NVMe 预览磁盘缓存 ({0} MB) 并重载",
+    "Menu_HeifAccel_ReadExif": "读取当前图片 EXIF 信息",
+    "Menu_HeifAccel_ExifReadFailed": "EXIF 读取失败：{0}",
+    "Menu_HeifAccel_ExifWindowTitle": "EXIF 完整信息 - {0} ({1} 项)",
+    "Menu_HeifAccel_ExifFileNotFound": "文件不存在",
+    "Menu_HeifAccel_ExifNoData": "此图片无 EXIF 信息",
+    "Menu_HeifAccel_ExifException": "异常：{0}"
   }
 }

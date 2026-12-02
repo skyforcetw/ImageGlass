@@ -580,6 +580,22 @@
     "QuickSetup_SettingProfileDescription": "若要稍後修改這些設定，只需開啟應用程式的「設定」即可。",
     "QuickSetup_RegisterImageFormats": "您是否要將 ImageGlass 支援的影像格式註冊至 Windows 系統中？ 您稍後可在「設定」→「檔案類型關聯」中取消其關聯。",
     "QuickSetup_ConfirmCloseProcess": "您準備好套用設定了嗎？",
-    "QuickSetup_ConfirmCloseProcess_Description": "在儲存設定之前，所有其他正在執行的 ImageGlass 執行個體都將被關閉。"
+    "QuickSetup_ConfirmCloseProcess_Description": "在儲存設定之前，所有其他正在執行的 ImageGlass 執行個體都將被關閉。",
+    "Menu_HeifAccel": "HEIF 加速比較 ({0})",
+    "Menu_HeifAccel_FullTurbo": "一鍵全開 (FFmpeg + NVMe 快取 + SkSL Shader)",
+    "Menu_HeifAccel_Baseline": "一鍵原版對照 (Magick.NET 無快取)",
+    "Menu_HeifAccel_BackendFFmpeg": "1. 解碼後端：FFmpeg AVX2 (多執行緒)",
+    "Menu_HeifAccel_BackendLibDe265": "1. 解碼後端：libde265 (標準軟解)",
+    "Menu_HeifAccel_BackendMagick": "1. 解碼後端：Magick.NET (原版 Fallback)",
+    "Menu_HeifAccel_EnableDiskCache": "2. 啟用 NVMe 本機預覽磁碟快取",
+    "Menu_HeifAccel_EnableGpuYuvShader": "3. 啟用 SkSL GPU YUV 色彩轉換 Shader",
+    "Menu_HeifAccel_ShowTelemetry": "顯示標題列即時耗時 (ms)",
+    "Menu_HeifAccel_ClearDiskCache": "清除 NVMe 預覽磁碟快取 ({0} MB) 並重載",
+    "Menu_HeifAccel_ReadExif": "讀取目前圖片 EXIF 資訊",
+    "Menu_HeifAccel_ExifReadFailed": "EXIF 讀取失敗：{0}",
+    "Menu_HeifAccel_ExifWindowTitle": "EXIF 完整資訊 - {0} ({1} 項)",
+    "Menu_HeifAccel_ExifFileNotFound": "檔案不存在",
+    "Menu_HeifAccel_ExifNoData": "此圖片無 EXIF 資訊",
+    "Menu_HeifAccel_ExifException": "例外：{0}"
   }
 }

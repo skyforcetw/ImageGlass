@@ -16,6 +16,7 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
+using ImageGlass.Common.Localization;
 using ImageGlass.Common.Types;
 using SkiaSharp;
 using System;
@@ -104,7 +105,7 @@ public sealed class HeifCodec : PhDisposable, ICodec
     public static (ImageMagick.IExifProfile? Profile, string Reason) ReadExifProfileOnDemand(string? filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
-            return (null, "檔案不存在");
+            return (null, Core.Lang[LangId.Menu_HeifAccel_ExifFileNotFound]);
 
         try
         {
@@ -113,11 +114,11 @@ public sealed class HeifCodec : PhDisposable, ICodec
             var profile = magick.GetExifProfile();
             return profile is not null
                 ? (profile, "OK")
-                : (null, "此圖片無 EXIF 資訊");
+                : (null, Core.Lang[LangId.Menu_HeifAccel_ExifNoData]);
         }
         catch (Exception ex)
         {
-            return (null, $"例外: {ex.Message}");
+            return (null, string.Format(Core.Lang[LangId.Menu_HeifAccel_ExifException], ex.Message));
         }
     }
 

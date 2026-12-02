@@ -1445,6 +1445,28 @@ public class Lang
         #endregion // Quick setup
 
 
+        #region HEIF Acceleration
+
+        new(LangId.Menu_HeifAccel, "HEIF acceleration ({0})"),
+        new(LangId.Menu_HeifAccel_FullTurbo, "Enable all (FFmpeg + NVMe cache + SkSL shader)"),
+        new(LangId.Menu_HeifAccel_Baseline, "Baseline comparison (Magick.NET, no cache)"),
+        new(LangId.Menu_HeifAccel_BackendFFmpeg, "1. Decoder backend: FFmpeg AVX2 (multi-threaded)"),
+        new(LangId.Menu_HeifAccel_BackendLibDe265, "1. Decoder backend: libde265 (standard software)"),
+        new(LangId.Menu_HeifAccel_BackendMagick, "1. Decoder backend: Magick.NET (legacy fallback)"),
+        new(LangId.Menu_HeifAccel_EnableDiskCache, "2. Enable NVMe local preview disk cache"),
+        new(LangId.Menu_HeifAccel_EnableGpuYuvShader, "3. Enable SkSL GPU YUV color-conversion shader"),
+        new(LangId.Menu_HeifAccel_ShowTelemetry, "Show live timing in title bar (ms)"),
+        new(LangId.Menu_HeifAccel_ClearDiskCache, "Clear NVMe preview disk cache ({0} MB) and reload"),
+        new(LangId.Menu_HeifAccel_ReadExif, "Read current image EXIF info"),
+        new(LangId.Menu_HeifAccel_ExifReadFailed, "Failed to read EXIF: {0}"),
+        new(LangId.Menu_HeifAccel_ExifWindowTitle, "EXIF Info - {0} ({1} items)"),
+        new(LangId.Menu_HeifAccel_ExifFileNotFound, "File not found"),
+        new(LangId.Menu_HeifAccel_ExifNoData, "No EXIF data in this image"),
+        new(LangId.Menu_HeifAccel_ExifException, "Error: {0}"),
+
+        #endregion // HEIF Acceleration
+
+
     ];
 
 }
