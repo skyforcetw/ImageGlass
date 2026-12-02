@@ -319,7 +319,10 @@ public partial class PhotoRenderer : ICustomDrawOperation
 
                 // draw the full image for first frame
                 canvas.Save();
-                canvas.DrawImage(imageRender, _srcRect, _destRect, _samplingOptions);
+                if (!HeifYuvShader.TryDraw(canvas, imageRender, _srcRect, _destRect, _samplingOptions))
+                {
+                    canvas.DrawImage(imageRender, _srcRect, _destRect, _samplingOptions);
+                }
                 canvas.Restore();
 
 
@@ -343,7 +346,10 @@ public partial class PhotoRenderer : ICustomDrawOperation
                 if (imageRender is null || imageRender.IsDisposed()) return;
 
                 canvas.Save();
-                canvas.DrawImage(imageRender, _srcRect, _destRect, _samplingOptions);
+                if (!HeifYuvShader.TryDraw(canvas, imageRender, _srcRect, _destRect, _samplingOptions))
+                {
+                    canvas.DrawImage(imageRender, _srcRect, _destRect, _samplingOptions);
+                }
                 canvas.Restore();
             }
         }

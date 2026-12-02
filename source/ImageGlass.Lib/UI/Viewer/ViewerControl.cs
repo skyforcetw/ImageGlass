@@ -737,15 +737,59 @@ public partial class ViewerControl : PhControl
     /// Unloads the photo and cancels any ongoing loading operation.
     /// </summary>
     [MemberNotNull(nameof(_cancelPreview))]
-    public void UnloadPhoto()
+    public void UnloadPhoto(bool returnToCache = false)
     {
         lock (_lock)
         {
             CancelPreview();
             StopAnimator();
+            var oldUpgradeCts = Interlocked.Exchange(ref _stage2UpgradeCts, null);
+            oldUpgradeCts?.Cancel();
+            oldUpgradeCts?.Dispose();
             SourceKind = PhotoSource.None;
+            if (Photo is not null)
+            {
+                Photo.FullResUpgraded -= OnPhotoFullResUpgraded;
+            }
             Photo?.CancelLoading();
-            Photo?.Unload();
+
+            var restoredToCache = false;
+            if (returnToCache
+                && Photo is not null
+                && !_isImgSourceColorManaged
+                && _imgHdrSource is null)
+            {
+                var detached = _imgSource?.DetachForCache();
+                if (detached is not null)
+                {
+                    _imgSource = null;
+                    if (Photo.RestoreFrameFromViewer(detached))
+                    {
+                        Core.Photos.TrackCachedPhoto(Photo);
+                        restoredToCache = true;
+                    }
+                    else
+                    {
+                        detached.Dispose();
+                    }
+                }
+            }
+
+            if (!restoredToCache)
+            {
+                Common.Loggers.PhotoTrace.Mark("viewer:return-cache", Photo?.FilePath,
+                    $"restored=False, detached={_imgSource?.Image is null}, photoBitmap={Photo?.Bitmap is not null}, photoState={Photo?.State}");
+                if (Photo?.Bitmap is null)
+                {
+                    Photo?.Unload();
+                }
+            }
+            else
+            {
+                Common.Loggers.PhotoTrace.Mark("viewer:return-cache", Photo?.FilePath,
+                    $"restored=True, scale={Photo?.DecodeScale:F2}");
+            }
+            _isImgSourceColorManaged = false;
 
             // release a waiter whose load is being superseded
             _firstDrawTcs?.TrySetResult();
@@ -791,8 +835,11 @@ public partial class ViewerControl : PhControl
             // capture the old frame for the transition while its images still exist
             BeginTransition(options?.Transition);
 
-            // unload current photo resources
-            UnloadPhoto();
+            // unload current photo resources (return unedited frame to cache if switching photos)
+            var returnToCache = inputPhoto is not null
+                && !ReferenceEquals(Photo, inputPhoto)
+                && Core.Photos.IsCachingEnabled;
+            UnloadPhoto(returnToCache);
 
             if (inputPhoto is null)
             {
@@ -806,6 +853,8 @@ public partial class ViewerControl : PhControl
             _loadingOptions = options ?? new();
             _enablePanningVelocity = true;
             Photo = inputPhoto;
+            inputPhoto.FullResUpgraded -= OnPhotoFullResUpgraded;
+            inputPhoto.FullResUpgraded += OnPhotoFullResUpgraded;
 
             // a reload of the same photo keeps its edits
             IsColorInverted = _loadingOptions.IsColorInverted;
@@ -813,11 +862,17 @@ public partial class ViewerControl : PhControl
         }
 
 
-        // photo is loaded, render full resolution directly from cache
-        if (_loadingOptions.UseCache && inputPhoto.State == PhotoState.Loaded && ShouldLoadFullResolution)
+        // photo is loaded in cache: render immediately (even during quick browsing!)
+        if (_loadingOptions.UseCache && inputPhoto.State == PhotoState.Loaded)
         {
+            var existingBadge = HeifAccelOptions.GetTelemetry(inputPhoto.FilePath);
+            if (!string.IsNullOrEmpty(existingBadge) && !existingBadge.StartsWith("[⚡RAM", StringComparison.Ordinal))
+            {
+                HeifAccelOptions.RecordTelemetry(inputPhoto.FilePath, $"[⚡RAM 0ms ← {existingBadge.Trim('[', ']')}]");
+            }
             var token = inputPhoto.CancelToken ?? default;
             await HandlePhotoLoadedAsync(new(PhotoState.Loaded, inputPhoto, token));
+            ScheduleStage2UpgradeIfNeeded(inputPhoto);
         }
         else
         {
@@ -826,6 +881,7 @@ public partial class ViewerControl : PhControl
             await LoadPhotoAsync(
                 useCache: useCache,
                 skipLoadingEvent: !_loadingOptions.ResetZoom);
+            ScheduleStage2UpgradeIfNeeded(inputPhoto);
         }
 
         await RecoverIfNothingRenderedAsync(inputPhoto);
@@ -1063,9 +1119,52 @@ public partial class ViewerControl : PhControl
     /// <summary>
     /// Handles rendering the current photo.
     /// </summary>
+    private bool _isImgSourceColorManaged;
+    private CancellationTokenSource? _stage2UpgradeCts;
+
+    private void OnPhotoFullResUpgraded(Photo photo, SKImage fullImage)
+    {
+        UpgradeImageInPlace(photo, fullImage);
+    }
+
+
+    private void ScheduleStage2UpgradeIfNeeded(Photo photo, int delayMs = 180)
+    {
+        if (!photo.IsPreviewOnly || photo.IsDisposed) return;
+
+        var oldCts = Interlocked.Exchange(ref _stage2UpgradeCts, null);
+        oldCts?.Cancel();
+        oldCts?.Dispose();
+
+        var cts = new CancellationTokenSource();
+        _stage2UpgradeCts = cts;
+        var token = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (delayMs > 0)
+                {
+                    await Task.Delay(delayMs, token).ConfigureAwait(false);
+                }
+
+                if (token.IsCancellationRequested || !ReferenceEquals(Photo, photo) || !photo.IsPreviewOnly)
+                    return;
+
+                await photo.UpgradeToFullResAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"❌ ScheduleStage2UpgradeIfNeeded: {ex.Message}");
+            }
+        }, token);
+    }
+
     private async Task HandlePhotoLoadedAsync(PhotoLoadingEventArgs e)
     {
-        if (!ShouldLoadFullResolution) return;
+        if (!ShouldLoadFullResolution && e.Photo.State != PhotoState.Loaded) return;
 
 
         // 1. back up size of preview image
@@ -1160,10 +1259,12 @@ public partial class ViewerControl : PhControl
                         }
 
                         imgFrame = imgFrameColored;
+                        _isImgSourceColorManaged = true;
                     }
                     else
                     {
                         PhotoTrace.Mark("viewer:color-managed", e.Photo.FilePath, "skipped");
+                        _isImgSourceColorManaged = false;
 
                         // the photo dropped it during the pass (unload or reload), so it is not ours to show
                         if (!ownsFrame && !e.Photo.IsClipboard) imgFrame = null;
@@ -1213,6 +1314,10 @@ public partial class ViewerControl : PhControl
                         SKImageRef.Set(ref _imgSource, imgFrame);
                         SKImageRef.Set(ref _imgRender, editedFrame);
                         editedFrame = null;
+                        if (imgFrame is not null)
+                        {
+                            HeifAccelOptions.SetRenderedSize(e.Photo.FilePath, imgFrame.Width, imgFrame.Height);
+                        }
 
                         // keep (or clear) the retained raw HDR frame for live re-tone-mapping
                         SKImageRef.Set(ref _imgHdrSource, hdrRawToRetain);

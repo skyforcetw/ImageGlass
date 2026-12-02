@@ -85,6 +85,79 @@ public partial class ViewerControl
 
 
     /// <summary>
+    /// Replaces the displayed image in-place with a higher-resolution Stage 2 <see cref="SKImage"/>
+    /// without resetting zoom, pan, or layout state.
+    /// </summary>
+    public void UpgradeImageInPlace(Photo targetPhoto, SKImage fullImage)
+    {
+        if (fullImage.IsDisposed()) return;
+
+        Size prevSize;
+        Size newSize;
+
+        lock (_lock)
+        {
+            if (!ReferenceEquals(Photo, targetPhoto))
+            {
+                Common.Loggers.PhotoTrace.Mark("viewer:upgrade-skip", targetPhoto.FilePath, "photo changed");
+                // User already navigated to another photo; return fullImage to targetPhoto cache or dispose
+                if (!targetPhoto.RestoreFrameFromViewer(fullImage))
+                {
+                    fullImage.Dispose();
+                }
+                return;
+            }
+
+            prevSize = BitmapSize;
+            SKImageRef.Set(ref _imgSource, fullImage);
+            _isImgSourceColorManaged = false;
+
+            var edited = SkiaCodec.ApplyImageEdits(fullImage, _loadingOptions.Channels, IsColorInverted, PhotoOrientation);
+            SKImageRef.Set(ref _imgRender, edited);
+            _mipmapCache?.Dispose();
+            _mipmapCache = null;
+
+            newSize = edited is not null
+                ? new Size(edited.Width, edited.Height)
+                : new Size(fullImage.Width, fullImage.Height);
+            BitmapSize = newSize;
+
+            Common.Loggers.PhotoTrace.Mark("viewer:upgrade-in-place", targetPhoto.FilePath,
+                $"prev={prevSize.Width}x{prevSize.Height} -> new={newSize.Width}x{newSize.Height}, manual={_zooming.IsManual}");
+
+            if (prevSize.Width > 0 && prevSize.Height > 0 && newSize != prevSize)
+            {
+                if (_zooming.IsManual)
+                {
+                    var diffRatio = new Size(prevSize.Width / newSize.Width, prevSize.Height / newSize.Height);
+                    var newSrcRect = SrcRect;
+                    newSrcRect = newSrcRect.WithX(newSrcRect.X / diffRatio.Width);
+                    newSrcRect = newSrcRect.WithY(newSrcRect.Y / diffRatio.Height);
+                    newSrcRect = newSrcRect.WithWidth(newSrcRect.Width / diffRatio.Width);
+                    newSrcRect = newSrcRect.WithHeight(newSrcRect.Height / diffRatio.Height);
+
+                    SrcRect = newSrcRect.Normalize();
+                    _logicalSrcPoint = SrcRect.Position;
+                    _zooming.Factor *= diffRatio.Width;
+                    _zooming.OldFactor = _zooming.Factor;
+                }
+                else
+                {
+                    _zooming.Factor = CalculateZoomFactor(_zooming.Mode, newSize.Width, newSize.Height);
+                    _zooming.OldFactor = _zooming.Factor;
+                }
+
+                CalculateDrawingRegion();
+            }
+        }
+
+        HeifAccelOptions.MarkUpgradedInPlace(targetPhoto.FilePath);
+        HeifAccelOptions.SetRenderedSize(targetPhoto.FilePath, fullImage.Width, fullImage.Height);
+        InvalidateVisual();
+    }
+
+
+    /// <summary>
     /// Captures what the viewer shows now, its edits plus the shown image, without copying pixels; call on the UI thread and dispose the result.
     /// </summary>
     public ViewerImageState? CaptureImageState()

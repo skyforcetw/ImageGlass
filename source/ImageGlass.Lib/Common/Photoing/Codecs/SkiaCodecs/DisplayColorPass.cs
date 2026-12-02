@@ -69,6 +69,8 @@ public sealed record DisplayColorPass(bool IsHdr, HdrTransferFunction TransferFn
     /// </summary>
     public SKImage? Apply(SKImage srcImage)
     {
+        if (HeifYuvShader.IsYuvImage(srcImage)) return null;
+
         // 1. HDR: tone-map to standard sRGB first, then the monitor profile below (same as SDR)
         if (IsHdr)
         {

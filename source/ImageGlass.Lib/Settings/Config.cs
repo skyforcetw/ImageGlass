@@ -1094,7 +1094,55 @@ public partial class Config : PhReactive
     /// </summary>
     public ObservableCollection<ToolbarItemModel> ToolbarButtons
     {
-        get => Get(ConfigId.ToolbarButtons, new ObservableCollection<ToolbarItemModel>(DefaultToolbarItems));
+        get
+        {
+            var items = Get(ConfigId.ToolbarButtons, new ObservableCollection<ToolbarItemModel>(DefaultToolbarItems));
+            var zoomInId = DefaultToolbarItems[0].Id;
+            var actualSizeId = DefaultToolbarItems[1].Id;
+            var autoZoomId = DefaultToolbarItems[2].Id;
+            bool hasZoomIn = false;
+            bool hasActualSize = false;
+            bool hasAutoZoom = false;
+            int zoomInIdx = -1;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].Id == zoomInId)
+                {
+                    hasZoomIn = true;
+                    zoomInIdx = i;
+                }
+                else if (items[i].Id == actualSizeId)
+                {
+                    hasActualSize = true;
+                }
+                else if (items[i].Id == autoZoomId)
+                {
+                    hasAutoZoom = true;
+                }
+            }
+            if (!hasZoomIn)
+            {
+                items.Insert(0, ToolbarItemModel.Separator);
+                items.Insert(0, DefaultToolbarItems[3]); // ZoomOut
+                items.Insert(0, DefaultToolbarItems[2]); // AutoZoom
+                items.Insert(0, DefaultToolbarItems[1]); // ActualSize (100%)
+                items.Insert(0, DefaultToolbarItems[0]); // ZoomIn
+            }
+            else
+            {
+                int insertPos = zoomInIdx + 1;
+                if (!hasActualSize && zoomInIdx >= 0)
+                {
+                    items.Insert(insertPos, DefaultToolbarItems[1]); // ActualSize (100%)
+                    insertPos++;
+                }
+                if (!hasAutoZoom && zoomInIdx >= 0)
+                {
+                    items.Insert(insertPos, DefaultToolbarItems[2]); // AutoZoom
+                }
+            }
+            return items;
+        }
         set => Set(ConfigId.ToolbarButtons, value);
     }
 

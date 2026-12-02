@@ -78,6 +78,7 @@ public partial class MainWindow : PhWindow
 
         // events
         Core.AppInstance.InstanceInvoked += AppInstance_InstanceInvoked;
+        Common.Photoing.HeifAccelOptions.TelemetryChanged += RefreshTitleWithHeifTelemetry;
     }
 
 
@@ -273,8 +274,19 @@ public partial class MainWindow : PhWindow
     {
         var items = _status.GetItems();
 
-        VM.Title = AppStatusInfo.ToText(items);
+        var baseTitle = AppStatusInfo.ToText(items);
+        var badge = Common.Photoing.HeifAccelOptions.GetTelemetry(Core.Photos.CurrentFilePath);
+        VM.Title = string.IsNullOrEmpty(badge) ? baseTitle : $"{baseTitle}   {badge}";
         PART_MainView.PART_ImageInfoOverlay.SetItems(items);
+    }
+
+
+    private void RefreshTitleWithHeifTelemetry()
+    {
+        var items = _status.GetItems();
+        var baseTitle = AppStatusInfo.ToText(items);
+        var badge = Common.Photoing.HeifAccelOptions.GetTelemetry(Core.Photos.CurrentFilePath);
+        VM.Title = string.IsNullOrEmpty(badge) ? baseTitle : $"{baseTitle}   {badge}";
     }
 
 

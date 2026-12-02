@@ -528,6 +528,8 @@ public partial class MainWindowView : PhControl
         var hasClipboardImage = Core.ClipboardImage != null;
         var imageNotFound = !File.Exists(Core.Photos.CurrentFilePath);
 
+        BuildHeifAccelSubmenu(mnuContext);
+
 
         #region Menu group: Slideshow
         if (Core.Slideshow?.IsRunning == true)
@@ -1323,6 +1325,269 @@ public partial class MainWindowView : PhControl
 
         BuildViewerContextMenu(mnuContext);
         mnuContext.Open();
+    }
+
+
+    private static void FlushHeifRamAndReload()
+    {
+        Common.Photoing.HeifAccelOptions.ClearTelemetry();
+        Core.Photos.ClearCache();
+        _ = Core.API.RunApiAsync(API.IG_Reload);
+    }
+
+
+    private void BuildHeifAccelSubmenu(ContextMenu mnuContext)
+    {
+        var backend = Common.Photoing.HeifAccelOptions.Backend;
+        var diskOn = Common.Photoing.HeifAccelOptions.EnableDiskCache;
+        var gpuOn = Common.Photoing.HeifAccelOptions.EnableGpuYuvShader;
+        var cacheMb = Common.Photoing.HeifPreviewDiskCache.GetTotalCacheBytes() / (1024.0 * 1024.0);
+
+        var modeSummary = backend switch
+        {
+            Common.Photoing.HeifDecoderBackend.FFmpeg => "FFmpeg",
+            Common.Photoing.HeifDecoderBackend.LibDe265 => "libde265",
+            _ => "Magick",
+        };
+
+        var root = new PhMenuItem
+        {
+            Header = $"⚡ HEIF 加速比較 ({modeSummary}{(diskOn ? "+NVMe" : "")}{(gpuOn ? "+SkSL" : "")})",
+        };
+
+        // Preset: Full Turbo (1 + 2 + 3)
+        var mnuFullTurbo = new PhMenuItem
+        {
+            Header = "🚀 一鍵全開 (FFmpeg + NVMe 快取 + SkSL Shader)",
+        };
+        mnuFullTurbo.Click += (_, _) =>
+        {
+            Common.Photoing.HeifAccelOptions.Backend = Common.Photoing.HeifDecoderBackend.FFmpeg;
+            Common.Photoing.HeifAccelOptions.EnableDiskCache = true;
+            Common.Photoing.HeifAccelOptions.EnableGpuYuvShader = true;
+            FlushHeifRamAndReload();
+        };
+        root.Items.Add(mnuFullTurbo);
+
+        // Preset: Pure Baseline (Magick, no disk cache)
+        var mnuBaseline = new PhMenuItem
+        {
+            Header = "🐢 一鍵原版對照 (Magick.NET 無快取)",
+        };
+        mnuBaseline.Click += (_, _) =>
+        {
+            Common.Photoing.HeifAccelOptions.Backend = Common.Photoing.HeifDecoderBackend.MagickFallback;
+            Common.Photoing.HeifAccelOptions.EnableDiskCache = false;
+            FlushHeifRamAndReload();
+        };
+        root.Items.Add(mnuBaseline);
+        root.Items.Add(new Separator());
+
+        // 1. Decoder Backend Radios
+        var mnuFfmpeg = new PhMenuItem
+        {
+            Header = "1. 解碼後端：FFmpeg AVX2 (多執行緒)",
+            ToggleType = MenuItemToggleType.Radio,
+            IsChecked = backend == Common.Photoing.HeifDecoderBackend.FFmpeg,
+        };
+        mnuFfmpeg.Click += (_, _) =>
+        {
+            Common.Photoing.HeifAccelOptions.Backend = Common.Photoing.HeifDecoderBackend.FFmpeg;
+            FlushHeifRamAndReload();
+        };
+        root.Items.Add(mnuFfmpeg);
+
+        var mnuDe265 = new PhMenuItem
+        {
+            Header = "1. 解碼後端：libde265 (標準軟解)",
+            ToggleType = MenuItemToggleType.Radio,
+            IsChecked = backend == Common.Photoing.HeifDecoderBackend.LibDe265,
+        };
+        mnuDe265.Click += (_, _) =>
+        {
+            Common.Photoing.HeifAccelOptions.Backend = Common.Photoing.HeifDecoderBackend.LibDe265;
+            FlushHeifRamAndReload();
+        };
+        root.Items.Add(mnuDe265);
+
+        var mnuMagick = new PhMenuItem
+        {
+            Header = "1. 解碼後端：Magick.NET (原版 Fallback)",
+            ToggleType = MenuItemToggleType.Radio,
+            IsChecked = backend == Common.Photoing.HeifDecoderBackend.MagickFallback,
+        };
+        mnuMagick.Click += (_, _) =>
+        {
+            Common.Photoing.HeifAccelOptions.Backend = Common.Photoing.HeifDecoderBackend.MagickFallback;
+            FlushHeifRamAndReload();
+        };
+        root.Items.Add(mnuMagick);
+        root.Items.Add(new Separator());
+
+        // 2. NVMe Disk Cache CheckBox
+        var mnuDisk = new PhMenuItem
+        {
+            Header = "2. 啟用 NVMe 本機預覽磁碟快取",
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = diskOn,
+        };
+        mnuDisk.Click += (_, _) =>
+        {
+            Common.Photoing.HeifAccelOptions.EnableDiskCache = !diskOn;
+            FlushHeifRamAndReload();
+        };
+        root.Items.Add(mnuDisk);
+
+        // 3. SkSL GPU YUV Shader CheckBox
+        var mnuGpu = new PhMenuItem
+        {
+            Header = "3. 啟用 SkSL GPU YUV 色彩轉換 Shader",
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = gpuOn,
+        };
+        mnuGpu.Click += (_, _) =>
+        {
+            Common.Photoing.HeifAccelOptions.EnableGpuYuvShader = !gpuOn;
+            FlushHeifRamAndReload();
+        };
+        root.Items.Add(mnuGpu);
+
+        // Title bar telemetry toggle
+        var showMs = Common.Photoing.HeifAccelOptions.ShowTitleBarTelemetry;
+        var mnuTelemetry = new PhMenuItem
+        {
+            Header = "顯示標題列即時耗時 (ms)",
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = showMs,
+        };
+        mnuTelemetry.Click += (_, _) =>
+        {
+            Common.Photoing.HeifAccelOptions.ShowTitleBarTelemetry = !showMs;
+            Common.Photoing.HeifAccelOptions.NotifyChanged();
+        };
+        root.Items.Add(mnuTelemetry);
+        root.Items.Add(new Separator());
+
+        // Clear NVMe Disk Cache
+        var mnuClearDisk = new PhMenuItem
+        {
+            Header = $"🗑️ 清除 NVMe 預覽磁碟快取 ({cacheMb:F1} MB) 並重載",
+        };
+        mnuClearDisk.Click += (_, _) =>
+        {
+            Common.Photoing.HeifPreviewDiskCache.ClearAll();
+            FlushHeifRamAndReload();
+        };
+        root.Items.Add(mnuClearDisk);
+
+        mnuContext.Items.Add(root);
+
+        // On-demand EXIF reader for HEIC/HEIF/HIF (zero overhead during fast browsing)
+        var currentPhoto = PART_Viewer.Photo;
+        if (currentPhoto is not null && !string.IsNullOrWhiteSpace(currentPhoto.FilePath))
+        {
+            var mnuReadExif = new PhMenuItem
+            {
+                Header = "📷 讀取目前圖片 EXIF 資訊",
+            };
+            mnuReadExif.Click += async (_, _) =>
+            {
+                var path = currentPhoto.FilePath;
+                var (profile, reason) = await Task.Run(() => Common.Photoing.HeifCodec.ReadExifProfileOnDemand(path));
+                if (profile is null)
+                {
+                    _ = PART_Message.ShowAsync($"EXIF 讀取失敗：{reason}", durationMs: 4000);
+                    return;
+                }
+
+                currentPhoto.Metadata.ExifProfile = profile;
+
+                var rows = new List<(string Key, string Value)>();
+                try
+                {
+                    var fi = new FileInfo(path);
+                    rows.Add(("File Name", fi.Name));
+                    rows.Add(("Directory", fi.DirectoryName ?? ""));
+                    rows.Add(("File Size", $"{fi.Length / (1024.0 * 1024.0):F2} MB ({fi.Length:N0} bytes)"));
+                    rows.Add(("Modified", fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss")));
+                    rows.Add(("Dimensions", $"{currentPhoto.Metadata.Width} × {currentPhoto.Metadata.Height}"));
+                }
+                catch { }
+
+                foreach (var val in profile.Values)
+                {
+                    var v = val.GetValue();
+                    string str;
+                    if (v is Array arr)
+                    {
+                        var items = new List<string>();
+                        int max = Math.Min(arr.Length, 16);
+                        for (int i = 0; i < max; i++) items.Add(arr.GetValue(i)?.ToString() ?? "");
+                        if (arr.Length > 16) items.Add("...");
+                        str = string.Join(", ", items);
+                    }
+                    else
+                    {
+                        str = v?.ToString() ?? "";
+                    }
+                    rows.Add((val.Tag.ToString(), str));
+                }
+
+                var panel = new StackPanel { Margin = new Thickness(0) };
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    var (k, v) = rows[i];
+                    var rowGrid = new Grid
+                    {
+                        ColumnDefinitions = new ColumnDefinitions("220,*"),
+                        Background = new Avalonia.Media.SolidColorBrush(i % 2 == 0 ? Avalonia.Media.Color.FromRgb(32, 32, 32) : Avalonia.Media.Color.FromRgb(40, 40, 40)),
+                    };
+                    var keyText = new SelectableTextBlock
+                    {
+                        Text = k,
+                        Foreground = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromRgb(180, 200, 220)),
+                        FontSize = 13,
+                        Padding = new Thickness(10, 4),
+                        TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                    };
+                    var valText = new SelectableTextBlock
+                    {
+                        Text = v,
+                        Foreground = Avalonia.Media.Brushes.White,
+                        FontSize = 13,
+                        Padding = new Thickness(10, 4),
+                        TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                    };
+                    Grid.SetColumn(keyText, 0);
+                    Grid.SetColumn(valText, 1);
+                    rowGrid.Children.Add(keyText);
+                    rowGrid.Children.Add(valText);
+                    panel.Children.Add(rowGrid);
+                }
+
+                var win = new Window
+                {
+                    Title = $"EXIF 完整資訊 - {Path.GetFileName(path)} ({profile.Values.Count} 項)",
+                    Width = 680,
+                    Height = 760,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromRgb(28, 28, 28)),
+                    Content = new ScrollViewer { Content = panel },
+                };
+                win.KeyDown += (_, ke) => { if (ke.Key == Key.Escape) win.Close(); };
+                if (TopLevel.GetTopLevel(this) is Window owner)
+                {
+                    win.Show(owner);
+                }
+                else
+                {
+                    win.Show();
+                }
+            };
+            mnuContext.Items.Add(mnuReadExif);
+        }
+
+        mnuContext.Items.Add("-");
     }
 
     #endregion // Control Methods

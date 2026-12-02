@@ -664,31 +664,50 @@ public static partial class SkiaCodec
     {
         if (imgSrc.IsDisposed()) return null;
 
-        SKImage? result = null;
+        var hasEdits = !channels.HasFlag(ColorChannels.RGBA)
+            || isColorInverted
+            || orientation != ImageOrientation.Identity;
+        if (!hasEdits) return null;
 
-        // 1. color channels: pixel ops first, as geometry commutes with them
-        if (!channels.HasFlag(ColorChannels.RGBA))
+        SKImage? materialized = null;
+        if (HeifYuvShader.IsYuvImage(imgSrc!))
         {
-            result = FilterImageColorChannels(imgSrc, channels);
+            materialized = HeifYuvShader.MaterializeBgra(imgSrc!);
+            imgSrc = materialized;
         }
 
-        // 2. invert
-        if (isColorInverted)
+        try
         {
-            var inverted = InvertImageColors(result ?? imgSrc);
-            result?.Dispose();
-            result = inverted;
-        }
+            SKImage? result = null;
 
-        // 3. orientation
-        var oriented = OrientImage(result ?? imgSrc, orientation);
-        if (oriented is not null)
+            // 1. color channels: pixel ops first, as geometry commutes with them
+            if (!channels.HasFlag(ColorChannels.RGBA))
+            {
+                result = FilterImageColorChannels(imgSrc, channels);
+            }
+
+            // 2. invert
+            if (isColorInverted)
+            {
+                var inverted = InvertImageColors(result ?? imgSrc);
+                result?.Dispose();
+                result = inverted;
+            }
+
+            // 3. orientation
+            var oriented = OrientImage(result ?? imgSrc, orientation);
+            if (oriented is not null)
+            {
+                result?.Dispose();
+                result = oriented;
+            }
+
+            return result;
+        }
+        finally
         {
-            result?.Dispose();
-            result = oriented;
+            materialized?.Dispose();
         }
-
-        return result;
     }
 
 

@@ -181,6 +181,38 @@ public partial class Config
     [JsonIgnore]
     public static ReadOnlyCollection<ToolbarItemModel> DefaultToolbarItems =>
     [
+        // zoom in
+        new() {
+            Id = $"Btn_{nameof(IgThemeIcon.ZoomIn)}",
+            Image = nameof(IgThemeIcon.ZoomIn),
+            Text = Lang.KeysMap[LangId.Menu_MnuZoomIn],
+            OnClick = new(LangId.Menu_MnuZoomIn, API.IG_ZoomIn),
+        },
+        // actual size (100%)
+        new() {
+            Id = $"Btn_{nameof(IgThemeIcon.ActualSize)}",
+            Image = nameof(IgThemeIcon.ActualSize),
+            Text = Lang.KeysMap[LangId.Menu_MnuActualSize],
+            OnClick = new(LangId.Menu_MnuActualSize, API.IG_SetZoom, "1"),
+        },
+        // auto zoom (reset / fit to window)
+        new() {
+            Id = $"Btn_{nameof(IgThemeIcon.AutoZoom)}",
+            Image = nameof(IgThemeIcon.AutoZoom),
+            Text = Lang.KeysMap[LangId.Menu_MnuAutoZoom],
+            ConfigBinding = nameof(Config.ZoomMode),
+            ConfigBindingValue = ZoomMode.AutoZoom.ToString(),
+            OnClick = new(LangId.Menu_MnuAutoZoom, API.IG_SetZoomMode, nameof(ZoomMode.AutoZoom)),
+        },
+        // zoom out
+        new() {
+            Id = $"Btn_{nameof(IgThemeIcon.ZoomOut)}",
+            Image = nameof(IgThemeIcon.ZoomOut),
+            Text = Lang.KeysMap[LangId.Menu_MnuZoomOut],
+            OnClick = new(LangId.Menu_MnuZoomOut, API.IG_ZoomOut),
+        },
+        ToolbarItemModel.Separator,
+
         // open file
         new() {
             Id = $"Btn_{nameof(IgThemeIcon.OpenFile) }",

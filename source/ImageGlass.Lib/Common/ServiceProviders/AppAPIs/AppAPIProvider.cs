@@ -1445,10 +1445,13 @@ public partial class AppAPIProvider
             return;
         }
 
-        // smooth zooming
-        Viewer.StartDrawingAnimation(AnimationSources.ZoomIn, 100);
+        // Jump to next integer multiple of 50% (0.5, 1.0, 1.5, 2.0, ...)
+        var next = (Math.Floor(Viewer.ZoomFactor * 2.0 + 1e-6) + 1.0) / 2.0;
+        Viewer.SetZoomFactor(next, true);
     }
 
+
+    private static double _lastZoomOutTarget = -1;
 
     /// <summary>
     /// Zooms out of the image.
@@ -1461,8 +1464,23 @@ public partial class AppAPIProvider
             return;
         }
 
-        // smooth zooming
-        Viewer.StartDrawingAnimation(AnimationSources.ZoomOut, 100);
+        var current = Viewer.ZoomFactor;
+        double next;
+        if (_lastZoomOutTarget > 0 && Math.Abs(current - _lastZoomOutTarget) < 1e-3)
+        {
+            next = current * 0.5;
+        }
+        else
+        {
+            bool isMultipleOf5Pct = Math.Abs(current * 20.0 - Math.Round(current * 20.0)) < 1e-3;
+            next = isMultipleOf5Pct
+                ? current * 0.5
+                : Math.Floor(current * 20.0 - 1e-4) / 20.0;
+        }
+
+        next = Math.Max(0.02, next);
+        _lastZoomOutTarget = next;
+        Viewer.SetZoomFactor(next, true);
     }
 
     #endregion // Zoom APIs

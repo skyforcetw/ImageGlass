@@ -103,6 +103,7 @@ public sealed class CodecRegistry : PhDisposable
 
         Register(new SvgCodecAdapter());
         Register(new SkiaCodecAdapter());
+        Register(new HeifCodec());
         Register(_fallbackDecodeCodec);
     }
 

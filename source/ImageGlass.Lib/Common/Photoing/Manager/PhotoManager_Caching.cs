@@ -88,9 +88,6 @@ public partial class PhotoManager
     /// </summary>
     public void RequestCacheAround(int centerIndex)
     {
-        // skip caching during quick browsing (user is holding arrow keys)
-        if (Core.API.IsQuickBrowsing) return;
-
         CancellationToken token;
         lock (_cacheLock)
         {
@@ -191,6 +188,16 @@ public partial class PhotoManager
 
 
     /// <summary>
+    /// Tracks a photo whose frame was returned from the viewer back into the cache.
+    /// </summary>
+    public void TrackCachedPhoto(Photo photo)
+    {
+        var idx = IndexOf(photo.FilePath);
+        if (idx >= 0) TrackCached(idx);
+    }
+
+
+    /// <summary>
     /// Unloads the cached photo at the specified index if it was loaded by caching.
     /// </summary>
     public void InvalidateCacheAt(int index)
@@ -221,8 +228,8 @@ public partial class PhotoManager
     {
         try
         {
-            var maxFiles = Core.Config.CacheMaxFiles;
-            var maxMemoryBytes = (long)Core.Config.CacheMaxMemoryInMb * 1024L * 1024L;
+            var maxFiles = Math.Max(Core.Config.CacheMaxFiles, 12);
+            var maxMemoryBytes = Math.Max((long)Core.Config.CacheMaxMemoryInMb * 1024L * 1024L, 1536L * 1024L * 1024L);
             var maxFileSizeBytes = (long)(Core.Config.CacheMaxFileSizeInMb * 1024.0 * 1024.0);
             var maxDimension = Core.Config.CacheMaxDimension;
             var totalCount = (int)Count;
@@ -237,96 +244,141 @@ public partial class PhotoManager
             var indexes = GenerateSpiralIndexes(centerIndex, maxRange, totalCount,
                 primaryDirection: isSlideshow ? 1 : 0, canLoop);
 
+            // Slice to the exact nearest ±6 (or maxFiles) spiral window upfront so workers never race over distant items
+            if (maxFiles > 0 && indexes.Count > (int)maxFiles)
+            {
+                indexes = indexes.GetRange(0, (int)maxFiles);
+            }
+
             // the next slideshow image ignores the budget and the caps, to keep transitions seamless
             var guaranteedIndex = isSlideshow ? GetForwardIndex(centerIndex, totalCount, canLoop) : -1;
 
             // the spiral re-visits and re-counts every decoded photo, so seeding from the tracked set double-counts
             var currentPhoto = Get(centerIndex);
-            var usedMemory = currentPhoto is null ? 0L : EstimatePhotoMemory(currentPhoto);
+            long usedMemory = currentPhoto is null ? 0L : EstimatePhotoMemory(currentPhoto);
 
             var newCachedSet = new HashSet<int>();
+            var cachedSetLock = new Lock();
+            var queue = new System.Collections.Concurrent.ConcurrentQueue<int>(indexes);
+            var stopFlag = 0; // 1 = budget or file cap reached
 
-            foreach (var idx in indexes)
+            int workerCount = Math.Clamp(Environment.ProcessorCount / 4, 2, 3);
+            var workers = new Task[workerCount];
+
+            for (int w = 0; w < workerCount; w++)
             {
-                if (token.IsCancellationRequested) return;
-
-                // the user can start holding a navigation key mid-pass
-                if (Core.API.IsQuickBrowsing) return;
-
-                var photo = Get(idx);
-                if (photo is null) continue;
-
-                var isGuaranteed = idx == guaranteedIndex;
-
-                // the spiral is nearest-first, so everything past the cap is further from the viewer
-                if (!isGuaranteed && maxFiles > 0 && newCachedSet.Count >= maxFiles) break;
-
-                // already decoded, by an earlier pass or by the viewer
-                if (photo.State == PhotoState.Loaded)
+                workers[w] = Task.Run(async () =>
                 {
-                    var photoMem = EstimatePhotoMemory(photo);
-                    if (!isGuaranteed && usedMemory + photoMem > maxMemoryBytes) break;
-
-                    usedMemory += photoMem;
-                    newCachedSet.Add(idx);
-                    usedMemory += await PrepareForDisplayAsync(photo, usedMemory, maxMemoryBytes, isGuaranteed, token);
-                    continue;
-                }
-
-                // loading the viewer's own photo would cancel its in-flight load
-                if (idx == CurrentIndex)
-                {
-                    newCachedSet.Add(idx);
-                    continue;
-                }
-
-                // decode under the same policy the viewer uses, or a cache hit later serves it wrong
-                photo.ReadOptions = PhotoReadOptions.FromConfig(photo.GetDefaultFrameIndex());
-
-                if (!isSlideshow)
-                {
-                    if (maxFileSizeBytes > 0 && !SatisfiesFileSizeLimit(photo.FilePath, maxFileSizeBytes))
+                    while (!token.IsCancellationRequested
+                        && Volatile.Read(ref stopFlag) == 0
+                        && queue.TryDequeue(out var idx))
                     {
-                        continue;
-                    }
+                        var photo = Get(idx);
+                        if (photo is null) continue;
 
-                    // the dimension cap needs real metadata, hence the load
-                    if (maxDimension > 0)
-                    {
-                        await photo.LoadMetadataAsync(useCache: true, token: token);
-                        if (token.IsCancellationRequested) return;
+                        var isGuaranteed = idx == guaranteedIndex;
 
-                        // cap what the decode will produce, not the sensor it came from
-                        var (decodeW, decodeH) = photo.EstimatedDecodeSize;
-                        if (decodeW > maxDimension || decodeH > maxDimension)
+                        if (!isGuaranteed && maxFiles > 0)
                         {
+                            lock (cachedSetLock)
+                            {
+                                if (newCachedSet.Count >= maxFiles)
+                                {
+                                    Volatile.Write(ref stopFlag, 1);
+                                    break;
+                                }
+                            }
+                        }
+
+                        // already decoded, by an earlier pass or by the viewer
+                        if (photo.State == PhotoState.Loaded)
+                        {
+                            var photoMem = EstimatePhotoMemory(photo);
+                            if (!isGuaranteed && Interlocked.Read(ref usedMemory) + photoMem > maxMemoryBytes)
+                            {
+                                Volatile.Write(ref stopFlag, 1);
+                                break;
+                            }
+
+                            Interlocked.Add(ref usedMemory, photoMem);
+                            lock (cachedSetLock) newCachedSet.Add(idx);
+                            var dispMem = await PrepareForDisplayAsync(photo, Interlocked.Read(ref usedMemory), maxMemoryBytes, isGuaranteed, token);
+                            if (dispMem > 0) Interlocked.Add(ref usedMemory, dispMem);
                             continue;
                         }
+
+                        // loading the viewer's own photo would cancel its in-flight load
+                        if (idx == CurrentIndex)
+                        {
+                            lock (cachedSetLock) newCachedSet.Add(idx);
+                            continue;
+                        }
+
+                        // decode under the same policy the viewer uses, or a cache hit later serves it wrong
+                        var readOpts = PhotoReadOptions.FromConfig(photo.GetDefaultFrameIndex());
+                        var ext = System.IO.Path.GetExtension(photo.FilePath);
+                        if (ext.Equals(".heic", StringComparison.OrdinalIgnoreCase)
+                            || ext.Equals(".heif", StringComparison.OrdinalIgnoreCase)
+                            || ext.Equals(".hif", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // Stage 1: preload downsampled preview slightly larger than screen height
+                            readOpts.Height = GetTargetPreviewHeight();
+                        }
+                        photo.ReadOptions = readOpts;
+
+                        if (!isSlideshow)
+                        {
+                            if (maxFileSizeBytes > 0 && !SatisfiesFileSizeLimit(photo.FilePath, maxFileSizeBytes))
+                            {
+                                continue;
+                            }
+
+                            // the dimension cap needs real metadata, hence the load
+                            if (maxDimension > 0)
+                            {
+                                await photo.LoadMetadataAsync(useCache: true, token: token);
+                                if (token.IsCancellationRequested) return;
+
+                                // cap what the decode will produce, not the sensor it came from
+                                var (decodeW, decodeH) = GetEffectiveStage1DecodeSize(photo);
+                                if (decodeW > maxDimension || decodeH > maxDimension)
+                                {
+                                    continue;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            // the caps do not apply to a look-ahead, but the estimate below still needs metadata
+                            await photo.LoadMetadataAsync(useCache: true, token: token);
+                            if (token.IsCancellationRequested) return;
+                        }
+
+                        // only the guaranteed image may exceed the budget; anything else ends the pass
+                        var estimatedMem = EstimatePhotoMemoryFromMetadata(photo);
+                        if (!isGuaranteed && Interlocked.Read(ref usedMemory) + estimatedMem > maxMemoryBytes)
+                        {
+                            Volatile.Write(ref stopFlag, 1);
+                            break;
+                        }
+
+                        await photo.LoadAsync(useCache: true, skipLoadingEvent: true);
+
+                        // track before the cancel check: an untracked decoded photo escapes eviction forever
+                        TrackCached(idx);
+                        if (token.IsCancellationRequested) return;
+
+                        // charge the real depth: the 8 bytes/px estimate lets an RgbaF32 decode overshoot the budget
+                        var decodedMem = EstimatePhotoMemory(photo);
+                        Interlocked.Add(ref usedMemory, decodedMem > 0 ? decodedMem : estimatedMem);
+                        lock (cachedSetLock) newCachedSet.Add(idx);
+                        var displayMem = await PrepareForDisplayAsync(photo, Interlocked.Read(ref usedMemory), maxMemoryBytes, isGuaranteed, token);
+                        if (displayMem > 0) Interlocked.Add(ref usedMemory, displayMem);
                     }
-                }
-                else
-                {
-                    // the caps do not apply to a look-ahead, but the estimate below still needs metadata
-                    await photo.LoadMetadataAsync(useCache: true, token: token);
-                    if (token.IsCancellationRequested) return;
-                }
-
-                // only the guaranteed image may exceed the budget; anything else ends the pass
-                var estimatedMem = EstimatePhotoMemoryFromMetadata(photo);
-                if (!isGuaranteed && usedMemory + estimatedMem > maxMemoryBytes) break;
-
-                await photo.LoadAsync(useCache: true, skipLoadingEvent: true);
-
-                // track before the cancel check: an untracked decoded photo escapes eviction forever
-                TrackCached(idx);
-                if (token.IsCancellationRequested) return;
-
-                // charge the real depth: the 8 bytes/px estimate lets an RgbaF32 decode overshoot the budget
-                var decodedMem = EstimatePhotoMemory(photo);
-                usedMemory += decodedMem > 0 ? decodedMem : estimatedMem;
-                newCachedSet.Add(idx);
-                usedMemory += await PrepareForDisplayAsync(photo, usedMemory, maxMemoryBytes, isGuaranteed, token);
+                }, token);
             }
+
+            await Task.WhenAll(workers);
 
             if (token.IsCancellationRequested) return;
 
@@ -342,12 +394,62 @@ public partial class PhotoManager
             // evict whatever the budget did not keep, whichever codec decoded it; the viewer owns center/current
             var keepIndexes = new HashSet<int>(newCachedSet) { centerIndex, CurrentIndex };
             UnloadPhotosOutside(keepIndexes, null, keepCurrent: true);
+
+            if (token.IsCancellationRequested) return;
+
+            // Phase 2: After ±6 Stage 1 previews are buffered and old distant frames evicted, upgrade the viewed photo (centerIndex) to full resolution
+            var activePhoto = Get(centerIndex) ?? Get(CurrentIndex);
+            if (activePhoto is not null && activePhoto.IsPreviewOnly)
+            {
+                _ = await activePhoto.UpgradeToFullResAsync(token);
+            }
+
+            // Phase 3: Opportunistically upgrade nearest ±1 neighbors (+1, -1) to full resolution within budget
+            var neighborLimit = Math.Min(2, indexes.Count);
+            for (int i = 0; i < neighborLimit; i++)
+            {
+                if (token.IsCancellationRequested) return;
+
+                var neighbor = Get(indexes[i]);
+                if (neighbor is null || neighbor.State != PhotoState.Loaded || !neighbor.IsPreviewOnly)
+                    continue;
+
+                var prevMem = EstimatePhotoMemory(neighbor);
+                var fullMem = (long)neighbor.Metadata.Width * neighbor.Metadata.Height * 4L;
+                var extraMem = Math.Max(0L, fullMem - prevMem);
+                if (Interlocked.Read(ref usedMemory) + extraMem > maxMemoryBytes)
+                    break;
+
+                await neighbor.UpgradeToFullResAsync(token);
+                Interlocked.Add(ref usedMemory, extraMem);
+                var dispMem = await PrepareForDisplayAsync(neighbor, Interlocked.Read(ref usedMemory), maxMemoryBytes, false, token);
+                if (dispMem > 0) Interlocked.Add(ref usedMemory, dispMem);
+            }
         }
         catch (OperationCanceledException) { /* expected on navigation */ }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"❌❌❌ RunCacheAroundAsync: {ex.Message}");
         }
+    }
+
+
+    internal static uint GetTargetPreviewHeight()
+    {
+        try
+        {
+            if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
+                && desktop.MainWindow?.Screens?.Primary is { } screen)
+            {
+                var h = screen.Bounds.Height;
+                if (h > 0) return (uint)h;
+            }
+        }
+        catch
+        {
+            // Fallback to 1440 if called before window initialization
+        }
+        return 1440;
     }
 
 
@@ -479,13 +581,30 @@ public partial class PhotoManager
     }
 
 
+    private static (uint Width, uint Height) GetEffectiveStage1DecodeSize(Photo photo)
+    {
+        var (w, h) = photo.EstimatedDecodeSize;
+        var targetH = photo.ReadOptions.Height;
+        if (targetH > 0 && h > targetH)
+        {
+            uint step = 1;
+            while (h / (step * 2) >= targetH) step *= 2;
+            return (w / step, h / step);
+        }
+        return (w, h);
+    }
+
+
     /// <summary>
     /// Estimates memory from metadata before the photo is fully loaded.
     /// </summary>
     private static long EstimatePhotoMemoryFromMetadata(Photo photo)
     {
-        var (w, h) = photo.EstimatedDecodeSize;
+        var (w, h) = GetEffectiveStage1DecodeSize(photo);
         if (w == 0 || h == 0) return 8L * 1024 * 1024; // fallback estimate: 8 MB
+
+        // Stage 1 HEIF decode outputs 8-bit Bgra8888 (4 bytes/px)
+        if (photo.ReadOptions.Height > 0) return (long)w * h * 4;
 
         // an embedded preview is 8-bit whatever the sensor depth
         var isDeep = !photo.WillDecodeEmbeddedPreview && photo.Metadata.BitsPerChannel > 8;

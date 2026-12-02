@@ -76,6 +76,17 @@ public sealed class SKImageRef
 
 
     /// <summary>
+    /// Detaches and returns the underlying <see cref="SKImage"/> without disposing it
+    /// so it can be returned to the photo cache, even if a render frame is still finishing.
+    /// </summary>
+    public SKImage? DetachForCache()
+    {
+        var img = Interlocked.Exchange(ref _image, null);
+        return img is not null && !img.IsDisposed() ? img : null;
+    }
+
+
+    /// <summary>
     /// Requests disposal once the reference count reaches zero.
     /// </summary>
     public void RequestDispose()

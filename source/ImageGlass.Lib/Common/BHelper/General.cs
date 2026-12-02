@@ -36,7 +36,7 @@ public partial class BHelper
     /// <summary>
     /// Gets app display name.
     /// </summary>
-    public static string AppDisplayName { get; } = "ImageGlass 10";
+    public static string AppDisplayName { get; } = "ImageGlass 10.1";
 
 
     /// <summary>

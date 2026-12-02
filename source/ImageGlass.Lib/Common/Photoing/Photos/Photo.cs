@@ -92,9 +92,7 @@ public partial class Photo : PhDisposable
     /// </summary>
     private static readonly Lazy<SemaphoreSlim> _thumbnailThrottleLock = new(() =>
     {
-        var byCpu = Math.Clamp(Environment.ProcessorCount - 1, 4, 16);
-        var byBudget = (int)(Core.Config.CacheMaxMemoryInMb / MB_PER_THUMBNAIL_SLOT);
-        var slots = Math.Clamp(byBudget, 4, byCpu);
+        var slots = Math.Clamp(Environment.ProcessorCount / 4, 1, 2);
 
         return new SemaphoreSlim(slots, slots);
     });
@@ -138,6 +136,18 @@ public partial class Photo : PhDisposable
     /// exceeded what the renderer can hold, so <see cref="Size"/> is smaller than the file.
     /// </summary>
     public double DecodeScale { get; private set; } = 1;
+
+    /// <summary>
+    /// Gets whether this photo is currently holding a Stage 1 downsampled preview (<see cref="DecodeScale"/> &lt; 1.0).
+    /// </summary>
+    public bool IsPreviewOnly => DecodeScale < 1.0;
+
+    /// <summary>
+    /// Fired on the UI thread when Stage 2 full-resolution decode completes while a viewer holds this photo's frame.
+    /// </summary>
+    public event Action<Photo, SKImage>? FullResUpgraded;
+
+    private int _isUpgradingFullRes;
 
     /// <summary>
     /// Gets whether the decoded pixels carry a display profile their color tag cannot describe, as a CMYK soft-proof does.
@@ -558,6 +568,113 @@ public partial class Photo : PhDisposable
     }
 
 
+    /// <summary>
+    /// Upgrades a Stage 1 downsampled preview (<see cref="IsPreviewOnly"/>) to full resolution (Stage 2)
+    /// without unloading the existing preview first. Returns the decoded full-res <see cref="SKImage"/>
+    /// if the viewer currently owns the frame, or <c>null</c> if stored directly in <see cref="Bitmap"/> or cancelled.
+    /// </summary>
+    public async Task<SKImage?> UpgradeToFullResAsync(CancellationToken token = default)
+    {
+        if (!IsPreviewOnly || IsDisposed || State != PhotoState.Loaded)
+            return null;
+
+        if (Interlocked.CompareExchange(ref _isUpgradingFullRes, 1, 0) != 0)
+            return null;
+
+        try
+        {
+            var fullOptions = PhotoReadOptions.FromConfig(ReadOptions.FrameIndex);
+            fullOptions.Width = 0;
+            fullOptions.Height = 0;
+
+            using var result = await Core.CodecRegistry.DecodeAsync(
+                Metadata,
+                fullOptions,
+                new CodecSelectionContext(),
+                token).ConfigureAwait(false);
+
+            if (IsDisposed || result?.SingleFrame is null)
+                return null;
+
+            var newFrame = result.SingleFrame;
+            result.SingleFrame = null;
+
+            if (PhotoTrace.Enabled)
+            {
+                PhotoTrace.Mark("decode:stage2-done", FilePath,
+                    $"single-frame {newFrame.Width}x{newFrame.Height} colorType={newFrame.ColorType}");
+            }
+
+            IDisposable? oldBitmap = null;
+            SKImage? oldDisplayFrame = null;
+            SKImage? handToViewer = null;
+
+            lock (_lock)
+            {
+                if (IsDisposed || State != PhotoState.Loaded)
+                {
+                    newFrame.Dispose();
+                    return null;
+                }
+
+                _width = (uint)result.Size.Width;
+                _height = (uint)result.Size.Height;
+                DecodeScale = result.DecodeScale;
+                HasBakedDisplayProfile = result.HasBakedDisplayProfile;
+
+                oldDisplayFrame = _displayFrame;
+                _displayFrame = null;
+                _displayFrameSource = null;
+                _displayFramePass = null;
+                _isDisplayClaimed = false;
+
+                if (Bitmap is null && _releasedBytesPerPixel > 0)
+                {
+                    // Viewer currently holds the Stage 1 frame via ReleaseFrame; hand newFrame to Viewer
+                    _releasedBytesPerPixel = Math.Max(1, newFrame.ColorType.GetBytesPerPixel());
+                    handToViewer = newFrame;
+                }
+                else
+                {
+                    oldBitmap = Bitmap as IDisposable;
+                    Bitmap = newFrame;
+                }
+            }
+
+            oldBitmap?.Dispose();
+            oldDisplayFrame?.Dispose();
+
+            if (handToViewer is not null)
+            {
+                if (FullResUpgraded is { } handler)
+                {
+                    if (PhotoTrace.Enabled) PhotoTrace.Mark("decode:stage2-notify", FilePath, "posting FullResUpgraded");
+                    var captured = handToViewer;
+                    Dispatcher.UIThread.Post(() => handler(this, captured));
+                }
+                else
+                {
+                    if (PhotoTrace.Enabled) PhotoTrace.Mark("decode:stage2-notify", FilePath, "FullResUpgraded is NULL, restoring");
+                    if (!RestoreFrameFromViewer(handToViewer))
+                    {
+                        handToViewer.Dispose();
+                    }
+                }
+            }
+            else
+            {
+                if (PhotoTrace.Enabled) PhotoTrace.Mark("decode:stage2-notify", FilePath, $"stored in Bitmap (releasedBpp={_releasedBytesPerPixel})");
+            }
+
+            return handToViewer;
+        }
+        finally
+        {
+            Volatile.Write(ref _isUpgradingFullRes, 0);
+        }
+    }
+
+
     private MagickReadSettings GetOrCreateMagickReadSettings()
     {
         ReadSettings ??= MagickCodec.ParseSettings(ReadOptions, false, FilePath);
@@ -572,10 +689,34 @@ public partial class Photo : PhDisposable
     {
         // one snapshot, so the frame recorded below is the frame decoded
         var options = ReadOptions;
+        if (options.Height == 0 && options.Width == 0)
+        {
+            var ext = Path.GetExtension(FilePath);
+            if (ext.Equals(".heic", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".heif", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".hif", StringComparison.OrdinalIgnoreCase))
+            {
+                options = PhotoReadOptions.FromConfig(options.FrameIndex);
+                options.Height = PhotoManager.GetTargetPreviewHeight();
+            }
+        }
         var context = CreateCodecSelectionContext(meta);
 
+        var decodeSw = Stopwatch.StartNew();
         using var result = await Core.CodecRegistry.DecodeAsync(meta, options, context, token).ConfigureAwait(false)
             ?? await DecodeWithFallbackCodecAsync(meta, options, context, token).ConfigureAwait(false);
+        decodeSw.Stop();
+
+        if (string.Equals(result.CodecId, "magick.net", StringComparison.OrdinalIgnoreCase))
+        {
+            var extCheck = Path.GetExtension(FilePath);
+            if (extCheck.Equals(".heic", StringComparison.OrdinalIgnoreCase)
+                || extCheck.Equals(".heif", StringComparison.OrdinalIgnoreCase)
+                || extCheck.Equals(".hif", StringComparison.OrdinalIgnoreCase))
+            {
+                HeifAccelOptions.RecordTelemetry(FilePath, $"[Magick | {decodeSw.ElapsedMilliseconds}ms]");
+            }
+        }
 
         // describe before ApplyDecodeResult nulls out the result fields (moves them to Bitmap)
         if (PhotoTrace.Enabled) PhotoTrace.Mark("decode:done", FilePath, $"kind={DescribeDecodeResult(result)}");
@@ -720,6 +861,10 @@ public partial class Photo : PhDisposable
     /// </summary>
     public void UnloadBitmap()
     {
+        if (PhotoTrace.Enabled && State == PhotoState.Loaded)
+        {
+            PhotoTrace.Mark("photo:unload", FilePath, $"scale={DecodeScale:F2}, size={_width}x{_height}");
+        }
         // same lock as ReleaseFrame, so a frame is either handed over or disposed, never both
         IDisposable? bitmap;
         SKImage? displayFrame;
@@ -760,6 +905,27 @@ public partial class Photo : PhDisposable
             // FrameIndex stays: it is the frame on screen, and GetFrameAsync re-decodes without a Bitmap
             _releasedBytesPerPixel = frame.IsDisposed() ? 0 : Math.Max(1, frame.ColorType.GetBytesPerPixel());
             Bitmap = null;
+            return true;
+        }
+    }
+
+
+    /// <summary>
+    /// Returns a previously released <see cref="SKImage"/> back to this photo's cache slot when
+    /// the viewer navigates away, avoiding an unnecessary disk re-decode when navigating back.
+    /// </summary>
+    public bool RestoreFrameFromViewer(SKImage frame)
+    {
+        if (frame.IsDisposed()) return false;
+
+        lock (_lock)
+        {
+            if (IsDisposed || State != PhotoState.Loaded || Bitmap is not null)
+                return false;
+
+            Bitmap = frame;
+            _releasedBytesPerPixel = 0;
+            _isDisplayClaimed = false;
             return true;
         }
     }
